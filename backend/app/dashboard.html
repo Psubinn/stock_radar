@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Radar · 자동 모의투자</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #111827; --sub: #6b7280; --line: #e5e7eb;
+    --up: #dc2626; --down: #2563eb; --accent: #7c3aed; --grid: #eef0f3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0f17; --card: #151b26; --text: #f3f4f6; --sub: #9ca3af; --line: #263041;
+            --up: #f87171; --down: #60a5fa; --accent: #a78bfa; --grid: #1e2633; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  .muted { color: var(--sub); font-size: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .kpi .label { color: var(--sub); font-size: 12px; }
+  .kpi .value { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .kpi .sub { font-size: 12px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  section { margin-top: 16px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  .up { color: var(--up); } .down { color: var(--down); }
+  .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
+  .tabs button { border: 0; background: transparent; color: var(--text); padding: 6px 14px; cursor: pointer; font: inherit; }
+  .tabs button.on { background: var(--accent); color: #fff; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--sub); font-weight: 600; font-size: 12px; }
+  .scroll { overflow-x: auto; }
+  svg text { fill: var(--sub); font-size: 11px; }
+  .empty { color: var(--sub); padding: 24px; text-align: center; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .tag.buy { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
+  .tag.sell { background: color-mix(in srgb, var(--down) 15%, transparent); color: var(--down); }
+  footer { color: var(--sub); font-size: 12px; text-align: center; margin-top: 24px; }
+  #err { display: none; background: color-mix(in srgb, var(--up) 12%, var(--card)); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🤖 자동 모의투자</h1>
+    <span class="muted" id="meta">불러오는 중…</span>
+  </header>
+
+  <div class="card" id="err"></div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section class="card">
+    <h2>자산 추이</h2>
+    <div id="curve"></div>
+  </section>
+
+  <section class="card">
+    <h2>기간별 수익률</h2>
+    <div class="tabs" id="tabs">
+      <button data-p="day" class="on">일간</button>
+      <button data-p="week">주간</button>
+      <button data-p="month">월간</button>
+      <button data-p="year">연간</button>
+    </div>
+    <div id="bars"></div>
+    <div class="scroll"><table id="periodTable"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>보유 종목</h2>
+    <div class="scroll"><table id="positions"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>최근 거래</h2>
+    <div class="scroll"><table id="trades"></table></div>
+  </section>
+
+  <footer id="disclaimer">학습·참고용 모의투자이며 투자 권유가 아닙니다.</footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const krw = (n) => (n < 0 ? "-₩" : "₩") + Math.abs(Math.round(n)).toLocaleString("ko-KR");
+const pct = (n, d = 2) => (n > 0 ? "+" : "") + Number(n).toFixed(d) + "%";
+const cls = (n) => (n > 0 ? "up" : n < 0 ? "down" : "");
+const price = (v, c) => c === "KRW" ? krw(v) : "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtTs = (iso) => {
+  const d = new Date(iso), p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function token() { try { return localStorage.getItem("sr_token") || ""; } catch { return ""; } }
+
+async function api(path) {
+  const t = token();
+  const res = await fetch(path, { headers: t ? { "X-API-Key": t } : {} });
+  if (res.status === 401) {
+    const v = prompt("API 토큰을 입력하세요 (backend/.env의 API_TOKEN)");
+    if (v) { try { localStorage.setItem("sr_token", v); } catch {} return api(path); }
+    throw new Error("인증 실패");
+  }
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+let period = "day";
+
+function kpis(s, hist) {
+  const items = [
+    ["평가금액", krw(s.equity_krw), `<span class="${cls(s.return_pct)}">${pct(s.return_pct)}</span> · 시작 ${krw(s.start_capital_krw)}`],
+    ["현금", krw(s.cash_krw), `주식 ${krw(s.market_value_krw)}`],
+    ["실현손익", `<span class="${cls(s.realized_krw)}">${krw(s.realized_krw)}</span>`, `청산 ${s.closed_count}건` + (s.win_rate_pct != null ? ` · 승률 ${s.win_rate_pct}%` : "")],
+    ["최대낙폭 (전체)", `<span class="down">${pct(hist.mdd_all_pct)}</span>`, `보유 ${s.positions.length}종목`],
+  ];
+  $("kpis").innerHTML = items.map(([l, v, sub]) =>
+    `<div class="card kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="sub muted">${sub}</div></div>`).join("");
+}
+
+function lineChart(points, start) {
+  const el = $("curve");
+  if (points.length < 2) { el.innerHTML = `<div class="empty">아직 기록이 부족합니다. 장중에 분석이 몇 번 돌면 그려집니다.</div>`; return; }
+  const W = el.clientWidth || 900, H = 240, L = 70, R = 12, T = 12, B = 26;
+  const ys = points.map((p) => p.equity_krw).concat([start]);
+  let min = Math.min(...ys), max = Math.max(...ys);
+  const pad = (max - min) * 0.1 || max * 0.01; min -= pad; max += pad;
+  const x = (i) => L + (i / (points.length - 1)) * (W - L - R);
+  const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+  const ticks = 4, grid = [];
+  for (let i = 0; i <= ticks; i++) {
+    const v = min + ((max - min) * i) / ticks;
+    grid.push(`<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/>` +
+      `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${(v / 10000).toFixed(0)}만</text>`);
+  }
+  const path = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.equity_krw).toFixed(1)}`).join("");
+  const last = points[points.length - 1].equity_krw;
+  const color = last >= start ? "var(--up)" : "var(--down)";
+  const labels = [0, Math.floor((points.length - 1) / 2), points.length - 1].map((i) =>
+    `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${fmtTs(points[i].ts).slice(0, 10)}</text>`);
+  el.innerHTML = `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="평가금액 추이">
+    ${grid.join("")}
+    <line x1="${L}" x2="${W - R}" y1="${y(start)}" y2="${y(start)}" stroke="var(--sub)" stroke-dasharray="4 4"/>
+    <text x="${W - R}" y="${y(start) - 4}" text-anchor="end">시작 원금</text>
+    <path d="${path}" fill="none" stroke="${color}" stroke-width="2"/>
+    ${labels.join("")}
+  </svg>`;
+}
+
+function barChart(rows) {
+  const el = $("bars");
+  const data = rows.slice(-30);
+  if (!data.length) { el.innerHTML = ""; return; }
+  const W = el.clientWidth || 900, H = 160, L = 50, R = 8, T = 10, B = 22;
+  const m = Math.max(0.5, ...data.map((r) => Math.abs(r.return_pct)));
+  const y = (v) => T + (1 - (v + m) / (2 * m)) * (H - T - B);
+  const bw = (W - L - R) / data.length;
+  const bars = data.map((r, i) => {
+    const y0 = y(0), y1 = y(r.return_pct);
+    const c = r.return_pct >= 0 ? "var(--up)" : "var(--down)";
+    return `<rect x="${L + i * bw + bw * 0.15}" y="${Math.min(y0, y1)}" width="${bw * 0.7}" height="${Math.max(1, Math.abs(y1 - y0))}" fill="${c}" rx="2"><title>${esc(r.period)} ${pct(r.return_pct)}</title></rect>`;
+  });
+  const lbl = data.length <= 12 ? data.map((r, i) => `<text x="${L + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(r.period.split(" ")[0].slice(-5))}</text>`) : [];
+  el.innerHTML = `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="기간별 수익률">
+    <line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--sub)"/>
+    <text x="${L - 6}" y="${y(m) + 4}" text-anchor="end">${pct(m, 1)}</text>
+    <text x="${L - 6}" y="${y(-m) + 4}" text-anchor="end">${pct(-m, 1)}</text>
+    ${bars.join("")}${lbl.join("")}
+  </svg>`;
+}
+
+function periodTable(rows) {
+  if (!rows.length) { $("periodTable").innerHTML = `<tr><td class="empty">기록 없음</td></tr>`; return; }
+  $("periodTable").innerHTML = `<tr><th>기간</th><th>시작</th><th>종료</th><th>손익</th><th>수익률</th><th>누적</th><th>기간 MDD</th><th>거래</th><th>실현손익</th></tr>` +
+    rows.slice(period === "day" ? -31 : -60).reverse().map((r) => `<tr><td>${esc(r.period)}</td><td>${krw(r.start_krw)}</td><td>${krw(r.end_krw)}</td>
+      <td class="${cls(r.change_krw)}">${krw(r.change_krw)}</td><td class="${cls(r.return_pct)}">${pct(r.return_pct)}</td>
+      <td class="${cls(r.cum_return_pct)}">${pct(r.cum_return_pct)}</td><td class="down">${pct(r.mdd_pct)}</td>
+      <td>${r.trades}</td><td class="${cls(r.realized_krw)}">${krw(r.realized_krw)}</td></tr>`).join("");
+}
+
+function positions(s) {
+  if (!s.positions.length) { $("positions").innerHTML = `<tr><td class="empty">보유 종목 없음 (추천 종목이 생기면 장중에 자동 매수합니다)</td></tr>`; return; }
+  $("positions").innerHTML = `<tr><th>종목</th><th>수량</th><th>매수가</th><th>현재가</th><th>손절가</th><th>평가금액</th><th>손익</th><th>비중</th><th>매수일</th></tr>` +
+    s.positions.map((p) => `<tr><td>${esc(p.name)} <span class="muted">${esc(p.symbol)}</span></td><td>${p.shares}</td>
+      <td>${price(p.entry_price, p.currency)}</td><td>${price(p.current_price, p.currency)}</td><td>${price(p.stop_price, p.currency)}</td>
+      <td>${krw(p.value_krw)}</td><td class="${cls(p.pnl_krw)}">${krw(p.pnl_krw)} (${pct(p.pnl_pct)})</td>
+      <td>${p.weight_pct}%</td><td>${fmtTs(p.opened_at)}</td></tr>`).join("");
+}
+
+function trades(items) {
+  if (!items.length) { $("trades").innerHTML = `<tr><td class="empty">거래 없음</td></tr>`; return; }
+  $("trades").innerHTML = `<tr><th>시각</th><th>구분</th><th>종목</th><th>수량</th><th>체결가</th><th>금액</th><th>비용</th><th>손익</th><th>사유</th></tr>` +
+    items.map((t) => `<tr><td>${fmtTs(t.ts)}</td><td><span class="tag ${t.side === "BUY" ? "buy" : "sell"}">${t.side === "BUY" ? "매수" : "매도"}</span></td>
+      <td>${esc(t.name)}</td><td>${t.shares}</td><td>${price(t.price, t.currency)}</td><td>${krw(t.amount_krw)}</td><td>${krw(t.fee_krw)}</td>
+      <td class="${cls(t.pnl_krw)}">${t.pnl_krw == null ? "-" : krw(t.pnl_krw)}</td><td style="text-align:left">${esc(t.reason)}</td></tr>`).join("");
+}
+
+async function load() {
+  try {
+    const [s, curve, hist, tr] = await Promise.all([
+      api("/api/auto/summary"), api("/api/auto/curve"), api(`/api/auto/history?period=${period}`), api("/api/auto/trades?limit=50"),
+    ]);
+    const histAll = period === "day" ? hist : await api("/api/auto/history?period=day");
+    $("err").style.display = "none";
+    $("meta").textContent = `시작 ${fmtTs(s.started_at).slice(0, 10)} · 마지막 분석 ${s.last_run_at ? fmtTs(s.last_run_at) : "-"} · 1분마다 새로고침`;
+    kpis(s, histAll);
+    lineChart(curve.items, s.start_capital_krw);
+    barChart(hist.rows);
+    periodTable(hist.rows);
+    positions(s);
+    trades(tr.items);
+    if (s.disclaimer) $("disclaimer").textContent = s.disclaimer;
+  } catch (e) {
+    $("err").style.display = "block";
+    $("err").textContent = "불러오기 실패: " + e.message + " (백엔드가 켜져 있는지 확인하세요)";
+  }
+}
+
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  period = b.dataset.p;
+  [...$("tabs").children].forEach((x) => x.classList.toggle("on", x === b));
+  load();
+});
+window.addEventListener("resize", () => load());
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

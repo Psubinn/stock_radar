@@ -1,0 +1,15 @@
+{
+  "_comment": "관심 종목 목록. market: KR 또는 US. KR 티커는 yfinance 형식(.KS 코스피, .KQ 코스닥). query는 뉴스 검색어입니다.",
+  "tickers": [
+    {"symbol": "005930.KS", "name": "삼성전자", "market": "KR", "query": "삼성전자"},
+    {"symbol": "000660.KS", "name": "SK하이닉스", "market": "KR", "query": "SK하이닉스"},
+    {"symbol": "035420.KS", "name": "NAVER", "market": "KR", "query": "네이버 주가"},
+    {"symbol": "373220.KS", "name": "LG에너지솔루션", "market": "KR", "query": "LG에너지솔루션"},
+    {"symbol": "247540.KQ", "name": "에코프로비엠", "market": "KR", "query": "에코프로비엠"},
+    {"symbol": "AAPL", "name": "Apple", "market": "US", "query": "Apple stock"},
+    {"symbol": "NVDA", "name": "NVIDIA", "market": "US", "query": "Nvidia stock"},
+    {"symbol": "MSFT", "name": "Microsoft", "market": "US", "query": "Microsoft stock"},
+    {"symbol": "TSLA", "name": "Tesla", "market": "US", "query": "Tesla stock"},
+    {"symbol": "AMZN", "name": "Amazon", "market": "US", "query": "Amazon stock"}
+  ]
+}

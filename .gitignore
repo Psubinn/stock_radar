@@ -1,0 +1,18 @@
+node_modules/
+.expo/
+dist/
+*.db
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+
+# The mobile app is a separate local Git repository.
+/mobile/
+.env.*
+!.env.example
+*.db-wal
+*.db-shm
+*.db-journal
+*.log
+.DS_Store
